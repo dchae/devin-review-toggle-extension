@@ -20,6 +20,8 @@ Links are a snapshot of visible title candidates in the main area. GitHub layout
 
 ## Privacy
 
+Read the [Privacy Policy](PRIVACY.md).
+
 The toolbar gesture grants temporary access via `activeTab`. The extension uses `scripting` only on supported lists. It has no persistent site permissions, content scripts, storage, analytics, remote code or background requests. List links are ordinary anchors visible to the page. The extension sends the owner, repository and PR number to Devin only when you deliberately navigate there with the button or a link. For a private PR, confirm that sharing these identifiers is permitted. Access to the review depends on your account and repository permissions.
 
 ## Verify
