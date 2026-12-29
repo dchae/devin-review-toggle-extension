@@ -1,0 +1,10 @@
+dist/
+__pycache__/
+*.pyc
+*.zip
+*.pem
+*.crx
+.env*
+*credentials*.json
+*client_secret*.json
+.DS_Store

@@ -1,0 +1,13 @@
+{
+  "manifest_version": 3,
+  "name": "PR Toggle for Devin Review",
+  "description": "Switch between a GitHub pull request and Devin Review, or toggle review links on pull request lists. Independent extension.",
+  "version": "1.0.0",
+  "permissions": ["activeTab", "scripting"],
+  "background": { "service_worker": "worker.mjs", "type": "module" },
+  "icons": { "16": "16.png", "32": "32.png", "128": "128.png" },
+  "action": {
+    "default_title": "Switch PR view or toggle review links",
+    "default_icon": { "16": "16.png", "32": "32.png" }
+  }
+}

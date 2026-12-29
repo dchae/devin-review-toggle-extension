@@ -1,0 +1,35 @@
+name: Test and package
+on:
+  pull_request:
+  push:
+    branches: [main]
+    tags: ['v*']
+permissions:
+  contents: read
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - run: node --test
+      - name: Validate and build
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then
+            python3 scripts/package.py "$GITHUB_REF_NAME"
+          else
+            python3 scripts/package.py
+          fi
+      - uses: actions/upload-artifact@v7
+        with:
+          path: dist/devin-review-toggle-store-upload.zip
+          if-no-files-found: error
+          archive: false
