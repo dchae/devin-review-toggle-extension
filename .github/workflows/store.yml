@@ -33,7 +33,7 @@ jobs:
       version: ${{ steps.gate.outputs.version }}
       digest: ${{ steps.package.outputs.digest }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: ${{ github.sha }}
           fetch-depth: 0
@@ -48,9 +48,9 @@ jobs:
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          git merge-base --is-ancestor "$GITHUB_SHA" refs/remotes/origin/main
+          test "$(git rev-parse refs/remotes/origin/main)" = "$GITHUB_SHA"
           python3 scripts/release.py
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         if: steps.gate.outputs.eligible == 'true'
         with:
           node-version: '24'
@@ -63,6 +63,7 @@ jobs:
           VERSION: ${{ steps.gate.outputs.version }}
         run: |
           set -euo pipefail
+          bash scripts/check-main.sh
           node --test
           python3 -m unittest discover -s tests
           python3 scripts/package.py "v$VERSION"
@@ -76,7 +77,7 @@ jobs:
     environment: chrome-web-store
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: ${{ github.sha }}
           fetch-depth: 0
@@ -85,8 +86,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          git merge-base --is-ancestor "$GITHUB_SHA" refs/remotes/origin/main
+          bash scripts/check-main.sh
       - name: Upload and submit for publication after approval
         env:
           CWS_PUBLISHER_ID: ${{ vars.CWS_PUBLISHER_ID }}

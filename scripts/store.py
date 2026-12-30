@@ -11,6 +11,9 @@ from urllib.request import HTTPRedirectHandler, Request, build_opener
 from package import OUTPUT, build, numbers
 from release import eligible
 
+EXTENSION_ID = 'dpocbfdcnnfpanpbdkgifbjodobfmfle'
+STATUS_READS = 6
+
 
 class NoRedirect(HTTPRedirectHandler):
     def redirect_request(self, *args):
@@ -51,6 +54,39 @@ def check_status(status, version, polling=False):
                 raise SystemExit('Store already has this version or a newer one. No upload.')
 
 
+def confirm_submission(status, version, initial):
+    """Only repeat GET requests. An older live release may remain during review."""
+    if initial not in ('PENDING_REVIEW', 'PUBLISHED'):
+        raise SystemExit('Unexpected submission response. Inspect dashboard.')
+    for attempt in range(STATUS_READS):
+        if attempt:
+            time.sleep(5)
+        snapshot = status()
+        if (snapshot.get('warned') or snapshot.get('takenDown') or
+                snapshot.get('lastAsyncUploadState') not in (None, 'NOT_FOUND', 'SUCCEEDED')):
+            raise SystemExit('Unexpected store status. Inspect dashboard.')
+        confirmed = []
+        for field, state in [('publishedItemRevisionStatus', 'PUBLISHED'),
+                             ('submittedItemRevisionStatus', 'PENDING_REVIEW')]:
+            if field not in snapshot:
+                continue
+            revision = snapshot[field]
+            channels = revision.get('distributionChannels')
+            if revision.get('state') != state or not isinstance(channels, list) or not channels:
+                raise SystemExit('Unexpected revision or missing channels. Inspect dashboard.')
+            versions = {entry.get('crxVersion') for entry in channels}
+            if versions == {version}:
+                confirmed.append(state)
+            elif (state != 'PUBLISHED' or len(versions) != 1 or None in versions or
+                  numbers(next(iter(versions))) >= numbers(version)):
+                raise SystemExit('Store version mismatch. Inspect dashboard.')
+        if len(confirmed) > 1 or (initial == 'PUBLISHED' and confirmed == ['PENDING_REVIEW']):
+            raise SystemExit('Conflicting submission states. Inspect dashboard.')
+        if confirmed:
+            return confirmed[0]
+    raise SystemExit('Store version not confirmed. Inspect dashboard before any further action.')
+
+
 def main():
     env = os.environ
     version = release_version(env)
@@ -59,7 +95,7 @@ def main():
             'CWS_CLIENT_SECRET', 'CWS_REFRESH_TOKEN')):
         raise SystemExit('Missing chrome-web-store variables or secrets. No upload attempted.')
     publisher, item = env['CWS_PUBLISHER_ID'], env['CWS_EXTENSION_ID']
-    if not re.fullmatch('[A-Za-z0-9_-]+', publisher) or not re.fullmatch('[a-p]{32}', item):
+    if not re.fullmatch('[A-Za-z0-9_-]+', publisher) or item != EXTENSION_ID:
         raise SystemExit('Check the publisher and extension IDs')
     form = dict(client_id=env['CWS_CLIENT_ID'], client_secret=env['CWS_CLIENT_SECRET'],
                 refresh_token=env['CWS_REFRESH_TOKEN'], grant_type='refresh_token')
@@ -97,14 +133,15 @@ def main():
     if state != 'SUCCEEDED':
         raise SystemExit('Upload unconfirmed. Inspect dashboard before retrying.')
     check_status(status(), version)
-    response = checked(request(host + path + ':publish', b'{"publishType":"DEFAULT_PUBLISH"}',
+    payload = json.dumps(dict(publishType='DEFAULT_PUBLISH', skipReview=False,
+                              blockOnWarnings=True)).encode()
+    response = checked(request(host + path + ':publish', payload,
                                {**auth, 'Content-Type': 'application/json'}))
-    if response.get('state') == 'PENDING_REVIEW':
-        print('Submitted for review. Publication follows approval. Availability is pending.')
-    elif response.get('state') == 'PUBLISHED':
-        print('Store reports publication. Verify availability on the listing.')
+    state = confirm_submission(status, version, response.get('state'))
+    if state == 'PENDING_REVIEW':
+        print('Version', version, 'is pending review. Availability is not confirmed.')
     else:
-        raise SystemExit('Public release unconfirmed. Check dashboard before retrying.')
+        print('Store reports version', version, 'published. Verify listing availability.')
 
 
 if __name__ == '__main__':

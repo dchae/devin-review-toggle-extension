@@ -3,6 +3,8 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import subprocess
+import tempfile
 import sys
 import unittest
 from unittest.mock import patch, Mock
@@ -13,10 +15,43 @@ import store
 import release
 
 VERSION = json.loads((ROOT / 'manifest.json').read_text())['version']
-ITEM = 'a' * 32
+ITEM = 'dpocbfdcnnfpanpbdkgifbjodobfmfle'
 IDENTITY = dict(itemId=ITEM, name='publishers/demo/items/' + ITEM)
 UPLOAD = dict(IDENTITY, uploadState='SUCCEEDED', crxVersion=VERSION)
 TOKEN = dict(access_token='fixture')
+
+
+def revision(state, *versions):
+    return dict(state=state, distributionChannels=[dict(crxVersion=v) for v in versions])
+
+
+PENDING = dict(IDENTITY, submittedItemRevisionStatus=revision('PENDING_REVIEW', VERSION))
+LIVE = dict(IDENTITY, publishedItemRevisionStatus=revision('PUBLISHED', VERSION))
+
+
+class MainCheckTest(unittest.TestCase):
+    def test_stale_checkout_detected_after_remote_advances(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            origin = Path(tmp) / 'origin'
+            clone = Path(tmp) / 'clone'
+
+            def git(*args):
+                return subprocess.check_output(['git', *args], text=True).strip()
+
+            def commit():
+                git('-C', origin, '-c', 'user.name=Fixture', '-c', 'user.email=test@example.invalid',
+                    'commit', '--allow-empty', '-m', 'test')
+
+            git('init', '-q', '-b', 'main', origin)
+            commit()
+            git('clone', '-q', origin, clone)
+            env = dict(os.environ, GITHUB_REF='refs/heads/main', GITHUB_SHA=git('-C', clone, 'rev-parse', 'HEAD'))
+            cmd = ['bash', ROOT / 'scripts/check-main.sh']
+            subprocess.run(cmd, cwd=clone, env=env, check=True)
+            commit()
+            result = subprocess.run(cmd, cwd=clone, env=env, capture_output=True, text=True)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn('stale', result.stderr)
 
 
 class StoreTest(unittest.TestCase):
@@ -68,22 +103,25 @@ class StoreTest(unittest.TestCase):
 
     def test_main_push_submits_for_normal_publication(self):
         for state in ['PENDING_REVIEW', 'PUBLISHED']:
-            replies = [TOKEN, IDENTITY, UPLOAD, IDENTITY, dict(IDENTITY, state=state)]
+            replies = [TOKEN, IDENTITY, UPLOAD, IDENTITY, dict(IDENTITY, state=state),
+                       PENDING if state == 'PENDING_REVIEW' else LIVE]
             with patch.object(store, 'request', side_effect=replies) as api:
                 store.main()
                 self.assertTrue(api.call_args_list[2].args[0].endswith('/upload/v2/' + IDENTITY['name'] + ':upload'))
                 self.assertEqual(api.call_args_list[2].args[1], b'fixture')
-                self.assertTrue(api.call_args.args[0].endswith(':publish'))
-                self.assertEqual(json.loads(api.call_args.args[1]), {'publishType': 'DEFAULT_PUBLISH'})
+                self.assertTrue(api.call_args_list[4].args[0].endswith(':publish'))
+                self.assertTrue(api.call_args.args[0].endswith(':fetchStatus'))
+                self.assertEqual(json.loads(api.call_args_list[4].args[1]),
+                                 dict(publishType='DEFAULT_PUBLISH', skipReview=False, blockOnWarnings=True))
 
     def test_async_wait(self):
         replies = [TOKEN, IDENTITY, dict(IDENTITY, uploadState='IN_PROGRESS'),
                    dict(IDENTITY, lastAsyncUploadState='IN_PROGRESS'),
                    dict(IDENTITY, lastAsyncUploadState='SUCCEEDED'), IDENTITY,
-                   dict(IDENTITY, state='PENDING_REVIEW')]
+                   dict(IDENTITY, state='PENDING_REVIEW'), PENDING]
         with patch.object(store, 'request', side_effect=replies) as api:
             store.main()
-            self.assertEqual(api.call_count, 7)
+            self.assertEqual(api.call_count, 8)
 
     def test_preflight_blocks_duplicate_or_unclear_revisions(self):
         for status in [{}, dict(IDENTITY, lastAsyncUploadState='IN_PROGRESS'),
@@ -113,3 +151,43 @@ class StoreTest(unittest.TestCase):
             with self.assertRaises(TimeoutError):
                 store.main()
             self.assertEqual(api.call_count, 5)
+
+    def test_different_valid_id_stops_before_oauth(self):
+        with patch.dict(os.environ, CWS_EXTENSION_ID='a' * 32), patch.object(store, 'request') as api:
+            with self.assertRaises(SystemExit):
+                store.main()
+            api.assert_not_called()
+
+    def test_post_publish_ambiguity_never_resubmits(self):
+        for snapshot in [dict(PENDING, itemId='wrong'),
+                         dict(PENDING, submittedItemRevisionStatus=revision('PENDING_REVIEW', '0.1')),
+                         dict(PENDING, submittedItemRevisionStatus=revision('STAGED', VERSION)),
+                         dict(PENDING, submittedItemRevisionStatus=revision('PENDING_REVIEW')),
+                         dict(PENDING, submittedItemRevisionStatus=revision('PENDING_REVIEW', VERSION, '0.1')),
+                         dict(PENDING, publishedItemRevisionStatus=revision('PUBLISHED', VERSION)),
+                         dict(PENDING, publishedItemRevisionStatus=revision('PUBLISHED', '65535'))]:
+            replies = [TOKEN, IDENTITY, UPLOAD, IDENTITY, dict(IDENTITY, state='PENDING_REVIEW'), snapshot]
+            with patch.object(store, 'request', side_effect=replies) as api:
+                with self.assertRaises(SystemExit):
+                    store.main()
+                self.assertEqual(sum(c.args[0].endswith(':publish') for c in api.call_args_list), 1)
+                self.assertEqual(api.call_count, 6)
+
+    def test_bounded_reads_never_repeat_publish(self):
+        previous = dict(IDENTITY, publishedItemRevisionStatus=revision('PUBLISHED', '0.1'))
+        for stale in [IDENTITY, previous]:
+            replies = [TOKEN, IDENTITY, UPLOAD, IDENTITY, dict(IDENTITY, state='PENDING_REVIEW')]
+            with patch.object(store, 'request', side_effect=replies + [stale] * 6) as api:
+                with self.assertRaisesRegex(SystemExit, 'not confirmed'):
+                    store.main()
+                self.assertEqual(api.call_count, 11)
+                self.assertTrue(all(c.args[0].endswith(':fetchStatus') and len(c.args) == 1
+                                    for c in api.call_args_list[5:]))
+
+    def test_previous_live_release_during_review_and_fast_approval(self):
+        previous = dict(IDENTITY, publishedItemRevisionStatus=revision('PUBLISHED', '0.1'))
+        pending = dict(previous, submittedItemRevisionStatus=revision('PENDING_REVIEW', VERSION))
+        for final, state in [(pending, 'PENDING_REVIEW'), (LIVE, 'PUBLISHED')]:
+            fetch = Mock(side_effect=[previous, final])
+            self.assertEqual(store.confirm_submission(fetch, VERSION, 'PENDING_REVIEW'), state)
+            self.assertEqual(fetch.call_count, 2)
