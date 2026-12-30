@@ -10,6 +10,7 @@ from unittest.mock import patch, Mock
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'scripts'))
 import store
+import release
 
 VERSION = json.loads((ROOT / 'manifest.json').read_text())['version']
 ITEM = 'a' * 32
@@ -21,30 +22,51 @@ TOKEN = dict(access_token='fixture')
 class StoreTest(unittest.TestCase):
     def setUp(self):
         env = dict(GITHUB_REPOSITORY='dchae/devin-review-toggle-extension',
-                   GITHUB_REF='refs/tags/v' + VERSION, GITHUB_EVENT_NAME='push',
+                   GITHUB_REF='refs/heads/main', VERIFIED_VERSION=VERSION, BEFORE_SHA='a' * 40, GITHUB_EVENT_NAME='push',
                    GITHUB_RUN_ATTEMPT='1', CWS_PUBLISHER_ID='demo', CWS_EXTENSION_ID=ITEM,
                    CWS_CLIENT_ID='fixture', CWS_CLIENT_SECRET='fixture', CWS_REFRESH_TOKEN='fixture',
                    EXPECTED_SHA256=hashlib.sha256(b'fixture').hexdigest())
         for replacement in (patch.dict(os.environ, env, clear=True),
+                            patch.object(release.subprocess, 'run'),
+                            patch.object(release.subprocess, 'check_output',
+                                         return_value=b'{"version":"0.0.1"}'),
                             patch.object(store, 'build', return_value=VERSION),
                             patch.object(store, 'OUTPUT', Mock(read_bytes=lambda: b'fixture')),
                             patch.object(store.time, 'sleep')):
             replacement.start()
             self.addCleanup(replacement.stop)
 
-    def test_push_or_confirmed_tag_dispatch_only(self):
+    def test_push_or_confirmed_main_dispatch_only(self):
         with patch.object(store, 'request') as api:
-            for bad in [dict(GITHUB_EVENT_NAME='pull_request'), dict(GITHUB_REF='refs/heads/main'),
+            for bad in [dict(GITHUB_EVENT_NAME='pull_request'), dict(GITHUB_REF='refs/tags/v1.1.1'), dict(GITHUB_REF='refs/heads/dev'),
                         dict(GITHUB_REPOSITORY='other/fork'), dict(GITHUB_RUN_ATTEMPT='2'),
-                        dict(GITHUB_EVENT_NAME='workflow_dispatch'), dict(EXPECTED_SHA256='bad')]:
+                        dict(GITHUB_EVENT_NAME='workflow_dispatch'), dict(EXPECTED_SHA256='bad'),
+                        dict(GITHUB_EVENT_NAME='workflow_dispatch', CONFIRMED='true',
+                             REQUESTED_VERSION=VERSION + '.0'), dict(BEFORE_SHA='0' * 40)]:
                 with patch.dict(os.environ, bad), self.assertRaises(SystemExit):
                     store.main()
             api.assert_not_called()
-        with patch.dict(os.environ, GITHUB_EVENT_NAME='workflow_dispatch', CONFIRMED='true'):
+        with patch.dict(os.environ, GITHUB_EVENT_NAME='workflow_dispatch', CONFIRMED='true', REQUESTED_VERSION=VERSION):
             self.assertEqual(store.release_version(os.environ), VERSION)
             store.build.assert_called_with('v' + VERSION)
 
-    def test_tag_submits_for_normal_publication(self):
+    def test_numeric_version_progression_from_exact_before_commit(self):
+        for before, after, allowed in [('1.9', '1.10', True), ('1.2.0.0', '1.2', False),
+                                       ('1.10.0', '1.9.9', False), ('1.2', '1.2.0.1', True)]:
+            release.subprocess.check_output.return_value = json.dumps({'version': before})
+            self.assertEqual(release.eligible(os.environ, after), allowed)
+            release.subprocess.check_output.assert_called_with(
+                ['git', 'show', 'a' * 40 + ':manifest.json'], cwd=ROOT)
+
+    def test_missing_configuration_never_contacts_google(self):
+        for key in ['CWS_PUBLISHER_ID', 'CWS_EXTENSION_ID', 'CWS_CLIENT_ID',
+                    'CWS_CLIENT_SECRET', 'CWS_REFRESH_TOKEN']:
+            with patch.dict(os.environ, {key: ''}), patch.object(store, 'request') as api:
+                with self.assertRaisesRegex(SystemExit, 'No upload attempted'):
+                    store.main()
+                api.assert_not_called()
+
+    def test_main_push_submits_for_normal_publication(self):
         for state in ['PENDING_REVIEW', 'PUBLISHED']:
             replies = [TOKEN, IDENTITY, UPLOAD, IDENTITY, dict(IDENTITY, state=state)]
             with patch.object(store, 'request', side_effect=replies) as api:

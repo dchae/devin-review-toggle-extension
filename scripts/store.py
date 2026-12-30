@@ -1,4 +1,4 @@
-"""Release tags only. Keep OAuth credentials and response bodies out of logs."""
+"""Protected main deployments only. Keep OAuth credentials and response bodies out of logs."""
 import hashlib
 import json
 import os
@@ -9,6 +9,7 @@ from urllib.parse import urlencode
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 from package import OUTPUT, build, numbers
+from release import eligible
 
 
 class NoRedirect(HTTPRedirectHandler):
@@ -23,15 +24,10 @@ def request(url, data=None, headers=None):
 
 
 def release_version(env):
-    event = env.get('GITHUB_EVENT_NAME')
-    if (env.get('GITHUB_REPOSITORY') != 'dchae/devin-review-toggle-extension' or
-            env.get('GITHUB_RUN_ATTEMPT') != '1' or
-            not (event == 'push' or (event == 'workflow_dispatch' and env.get('CONFIRMED') == 'true'))):
-        raise SystemExit('Fresh release or confirmed tag dispatch required. Inspect dashboard first.')
-    tag = env.get('GITHUB_REF', '')
-    if not tag.startswith('refs/tags/v'):
-        raise SystemExit('Release tag required')
-    version = build(tag.removeprefix('refs/tags/'))
+    expected = env.get('VERIFIED_VERSION', '')
+    if not eligible(env, expected):
+        raise SystemExit('Release version did not advance')
+    version = build('v' + expected)
     if hashlib.sha256(OUTPUT.read_bytes()).hexdigest() != env.get('EXPECTED_SHA256'):
         raise SystemExit('Package differs from tested build')
     return version
@@ -58,6 +54,10 @@ def check_status(status, version, polling=False):
 def main():
     env = os.environ
     version = release_version(env)
+    if not all(env.get(key, '').strip() for key in (
+            'CWS_PUBLISHER_ID', 'CWS_EXTENSION_ID', 'CWS_CLIENT_ID',
+            'CWS_CLIENT_SECRET', 'CWS_REFRESH_TOKEN')):
+        raise SystemExit('Missing chrome-web-store variables or secrets. No upload attempted.')
     publisher, item = env['CWS_PUBLISHER_ID'], env['CWS_EXTENSION_ID']
     if not re.fullmatch('[A-Za-z0-9_-]+', publisher) or not re.fullmatch('[a-p]{32}', item):
         raise SystemExit('Check the publisher and extension IDs')

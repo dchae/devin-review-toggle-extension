@@ -1,11 +1,16 @@
 name: Chrome Web Store
 on:
   push:
-    tags: ['v*']
+    branches: [main]
+    paths: [manifest.json]
   workflow_dispatch:
     inputs:
+      version:
+        description: Exact current main manifest version without v
+        type: string
+        required: true
       confirmed:
-        description: I checked the dashboard and this tag has no uploaded draft or submission
+        description: I checked the dashboard and this version has no uploaded draft or submission
         type: boolean
         required: true
         default: false
@@ -18,41 +23,55 @@ jobs:
   verify:
     if: >-
       github.repository == 'dchae/devin-review-toggle-extension' &&
-      startsWith(github.ref, 'refs/tags/v') &&
-      ((github.event_name == 'push' && github.event.created && !github.event.deleted) ||
+      github.ref == 'refs/heads/main' &&
+      ((github.event_name == 'push' && !github.event.deleted && !github.event.forced) ||
        (github.event_name == 'workflow_dispatch' && inputs.confirmed))
     runs-on: ubuntu-latest
     timeout-minutes: 10
     outputs:
+      eligible: ${{ steps.gate.outputs.eligible }}
+      version: ${{ steps.gate.outputs.version }}
       digest: ${{ steps.package.outputs.digest }}
     steps:
       - uses: actions/checkout@v7
         with:
+          ref: ${{ github.sha }}
           fetch-depth: 0
           persist-credentials: false
-      - name: Verify trusted release commit
+      - name: Check main revision and version
+        id: gate
         shell: bash
+        env:
+          BEFORE_SHA: ${{ github.event.before }}
+          REQUESTED_VERSION: ${{ inputs.version }}
+          CONFIRMED: ${{ inputs.confirmed }}
         run: |
           set -euo pipefail
-          [[ "$GITHUB_REF_NAME" =~ ^v[0-9]+(\.[0-9]+){0,3}$ ]]
-          test "$(git rev-parse --verify "${GITHUB_REF}^{commit}")" = "$GITHUB_SHA"
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           git merge-base --is-ancestor "$GITHUB_SHA" refs/remotes/origin/main
+          python3 scripts/release.py
       - uses: actions/setup-node@v7
+        if: steps.gate.outputs.eligible == 'true'
         with:
           node-version: '24'
           package-manager-cache: false
-      - run: node --test
-      - run: python3 -m unittest discover -s tests
-      - name: Verify manifest and package
+      - name: Test and package the approved version
+        if: steps.gate.outputs.eligible == 'true'
         id: package
         shell: bash
+        env:
+          VERSION: ${{ steps.gate.outputs.version }}
         run: |
           set -euo pipefail
-          python3 scripts/package.py "$GITHUB_REF_NAME"
+          node --test
+          python3 -m unittest discover -s tests
+          python3 scripts/package.py "v$VERSION"
           echo "digest=$(sha256sum dist/devin-review-toggle-store-upload.zip | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
   publish:
     needs: verify
+    if: >-
+      github.ref == 'refs/heads/main' && needs.verify.outputs.eligible == 'true' &&
+      needs.verify.outputs.digest != ''
     runs-on: ubuntu-latest
     environment: chrome-web-store
     timeout-minutes: 15
@@ -62,11 +81,11 @@ jobs:
           ref: ${{ github.sha }}
           fetch-depth: 0
           persist-credentials: false
-      - name: Recheck tag and main history
+      - name: Recheck the exact tested main revision
         shell: bash
         run: |
           set -euo pipefail
-          test "$(git rev-parse --verify "${GITHUB_REF}^{commit}")" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           git merge-base --is-ancestor "$GITHUB_SHA" refs/remotes/origin/main
       - name: Upload and submit for publication after approval
         env:
@@ -76,5 +95,8 @@ jobs:
           CWS_CLIENT_SECRET: ${{ secrets.CWS_CLIENT_SECRET }}
           CWS_REFRESH_TOKEN: ${{ secrets.CWS_REFRESH_TOKEN }}
           EXPECTED_SHA256: ${{ needs.verify.outputs.digest }}
+          VERIFIED_VERSION: ${{ needs.verify.outputs.version }}
+          REQUESTED_VERSION: ${{ inputs.version }}
           CONFIRMED: ${{ inputs.confirmed }}
+          BEFORE_SHA: ${{ github.event.before }}
         run: python3 scripts/store.py
