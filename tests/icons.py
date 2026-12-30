@@ -7,40 +7,39 @@ ROOT = Path(__file__).resolve().parents[1]
 STORE = ROOT / 'store-assets'
 SYMBOL = ROOT / 'art/Devin_Symbol.png'
 assert sha256(SYMBOL.read_bytes()).hexdigest() == '1e604411b3a09935e3c778f5f34e5e646fde2c200b877387ad99b00ca5f81da5'
-NAVY, MINT, WHITE, LILAC = '#132036', '#65F4CF', '#F6FAFF', '#B5A8FF'
+GRAY = '#808080'
 SIZES = (16, 24, 32, 48)
+BRANCH = Image.open(ROOT / 'art/branch-masks.png')
 
 
 def mark(kind, size):
-    # Draw in a 160-unit square. Supersampling keeps diagonals smooth at 16px.
-    im = Image.new('RGBA', (160, 160))
-    d = ImageDraw.Draw(im)
-    d.rounded_rectangle((0, 0, 159, 159), radius=41,
-                        fill=MINT if kind == 'devin' else NAVY,
-                        outline='#33847D' if kind == 'devin' else '#617494', width=5)
-
-    def dot(x, y, r, color):
-        d.ellipse((x-r, y-r, x+r-1, y+r-1), color)
-
+    if kind == 'github':
+        # Preserve the approved optical masks at native sizes. Derive 48 from 64.
+        offsets = {16: 0, 24: 16, 32: 40, 64: 72}
+        n = size if size in offsets else 64
+        x = offsets[n]
+        glyph = BRANCH.crop((x, 0, x+n, n))
+        return glyph.resize((size, size), Image.Resampling.LANCZOS)
     if kind == 'devin':
-        symbol = Image.open(SYMBOL).convert('RGBA')
-        symbol.thumbnail((116, 116), Image.Resampling.LANCZOS)
-        im.alpha_composite(symbol, ((160-symbol.width)//2, (160-symbol.height)//2))
-    elif kind == 'github':
-        d.line([(48, 40), (48, 119)], WHITE, 17)
-        d.line([(48, 110), (61, 92), (102, 78), (111, 67), (111, 44)], WHITE, 16, 'curve')
-        for x, y, color in [(48, 40, WHITE), (48, 119, WHITE), (111, 44, LILAC)]:
-            dot(x, y, 23, color)
-            dot(x, y, 8, NAVY)
+        mask = Image.open(SYMBOL).getchannel('A')
+        limit = 194
     else:
-        for flip, color in [(False, MINT), (True, WHITE)]:
-            def pt(x, y):
-                return (159-x, 159-y) if flip else (x, y)
-            d.line([pt(37, 55), pt(126, 55)], color, 17)
-            d.line([pt(100, 29), pt(126, 55), pt(100, 81)], color, 17, 'curve')
-            dot(*pt(37, 55), 16, color)
-            for x, y in [(100, 29), (126, 55), (100, 81)]:
-                dot(*pt(x, y), 9, color)
+        mask = Image.new('L', (256, 256))
+        draw = ImageDraw.Draw(mask)
+        draw.rounded_rectangle((32, 32, 224, 224), 40, 255)
+        draw.rounded_rectangle((43, 43, 119, 213), 27, 0)
+        for points, color in [([(66, 102), (95, 128), (66, 154)], 255),
+                              ([(185, 102), (156, 128), (185, 154)], 0)]:
+            draw.line(points, color, 18)
+            for x, y in points:
+                draw.ellipse((x-9, y-9, x+9, y+9), color)
+        limit = 192
+    mask = mask.crop(mask.getbbox())
+    mask.thumbnail((limit, limit), Image.Resampling.LANCZOS)
+    alpha = Image.new('L', (256, 256))
+    alpha.paste(mask, ((256-mask.width)//2, (256-mask.height)//2))
+    im = Image.new('RGBA', alpha.size, GRAY)
+    im.putalpha(alpha)
     return im.resize((size, size), Image.Resampling.LANCZOS)
 
 
@@ -61,28 +60,29 @@ def label(image, x, y, text, size, color, bold=False):
 
 for w, h, stem, icon, title, subtitle in [
         (440, 280, 'small', 102, 36, 18), (1400, 560, 'marquee', 200, 84, 39)]:
-    im = Image.new('RGB', (w, h), '#0C1425')
+    im = Image.new('RGB', (w, h), '#F7F7F7')
     glyph = mark('', icon)
     im.paste(glyph, ((w-icon)//2, int(h*.13)), glyph)
-    label(im, w//2, h*.63, 'PR Toggle', title, WHITE, True)
-    label(im, w//2, h*.81, 'GitHub  ↔  Devin Review', subtitle, MINT)
+    label(im, w//2, h*.63, 'PR Toggle', title, '#202020', True)
+    label(im, w//2, h*.81, 'GitHub  ↔  Devin Review', subtitle, '#565656')
     im.save(STORE / f'{stem}-promo-{w}x{h}.png')
 
-preview = Image.new('RGB', (900, 384), '#F2F5FA')
+preview = Image.new('RGB', (960, 416), '#F8F8F8')
 draw = ImageDraw.Draw(preview)
-label(preview, 450, 42, 'PR Toggle', 30, NAVY, True)
+label(preview, 480, 42, 'PR Toggle', 30, '#222222', True)
 for i, (kind, title, caption) in enumerate([
         ('', 'Default', 'Other pages'), ('devin', 'To Devin', 'GitHub PRs and lists'),
-        ('github', 'To GitHub', 'Devin review pages')]):
-    x = 166 + 284*i
-    draw.rounded_rectangle((x-134, 85, x+134, 352), 24, fill='white')
-    glyph = mark(kind, 88)
-    preview.paste(glyph, (x-44, 109), glyph)
-    label(preview, x, 223, title, 21, NAVY, True)
-    label(preview, x, 251, caption, 16, '#4F5F77')
-    for dx, bg in [(-56, '#EBEFF6'), (56, '#252A34')]:
-        draw.rounded_rectangle((x+dx-51, 278, x+dx+51, 332), 14, fill=bg)
-        for off, size in [(-23, 16), (15, 32)]:
+        ('github', 'To GitHub', 'Devin reviews')]):
+    x = 172 + 308*i
+    draw.rounded_rectangle((x-144, 82, x+144, 386), 18, fill='white', outline='#E3E3E3')
+    glyph = mark(kind, 64)
+    preview.paste(glyph, (x-32, 92), glyph)
+    label(preview, x, 180, title, 20, '#222222', True)
+    label(preview, x, 206, caption, 15, '#626262')
+    for y, bg in [(259, '#F1F1F1'), (322, '#212121')]:
+        draw.rounded_rectangle((x-120, y-29, x+120, y+29), 10, fill=bg)
+        for dx, size in zip((-90, -34, 23, 83), SIZES):
             glyph = mark(kind, size)
-            preview.paste(glyph, (x+dx+off-size//2, 305-size//2), glyph)
+            preview.paste(glyph, (x+dx-size//2, y-size//2), glyph)
+            label(preview, x+dx, 367, str(size), 12, '#565656')
 preview.save(ROOT / 'art/toolbar-preview.png')

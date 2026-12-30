@@ -1,4 +1,5 @@
-"""Manual dispatch only. Keep OAuth credentials and response bodies out of logs."""
+"""Release tags only. Keep OAuth credentials and response bodies out of logs."""
+import hashlib
 import json
 import os
 import re
@@ -21,13 +22,42 @@ def request(url, data=None, headers=None):
         return json.load(response)
 
 
+def release_version(env):
+    event = env.get('GITHUB_EVENT_NAME')
+    if (env.get('GITHUB_REPOSITORY') != 'dchae/devin-review-toggle-extension' or
+            env.get('GITHUB_RUN_ATTEMPT') != '1' or
+            not (event == 'push' or (event == 'workflow_dispatch' and env.get('CONFIRMED') == 'true'))):
+        raise SystemExit('Fresh release or confirmed tag dispatch required. Inspect dashboard first.')
+    tag = env.get('GITHUB_REF', '')
+    if not tag.startswith('refs/tags/v'):
+        raise SystemExit('Release tag required')
+    version = build(tag.removeprefix('refs/tags/'))
+    if hashlib.sha256(OUTPUT.read_bytes()).hexdigest() != env.get('EXPECTED_SHA256'):
+        raise SystemExit('Package differs from tested build')
+    return version
+
+
+def check_status(status, version, polling=False):
+    if status.get('takenDown') or status.get('warned'):
+        raise SystemExit('Resolve store restrictions in the dashboard')
+    if not polling and status.get('lastAsyncUploadState') not in (None, 'SUCCEEDED', 'NOT_FOUND'):
+        raise SystemExit('Previous upload unresolved. Inspect dashboard.')
+    for field in ('publishedItemRevisionStatus', 'submittedItemRevisionStatus'):
+        if field not in status:
+            continue
+        revision = status[field]
+        allowed = (('PUBLISHED', 'PUBLISHED_TO_TESTERS') if field.startswith('published')
+                   else ('CANCELLED', 'REJECTED'))
+        if revision.get('state') not in allowed or not revision.get('distributionChannels'):
+            raise SystemExit('Existing or unknown submission. Check dashboard before proceeding.')
+        for channel in revision['distributionChannels']:
+            if numbers(channel['crxVersion']) >= numbers(version):
+                raise SystemExit('Store already has this version or a newer one. No upload.')
+
+
 def main():
     env = os.environ
-    if (env.get('GITHUB_REF') != 'refs/heads/main' or
-            env.get('GITHUB_EVENT_NAME') != 'workflow_dispatch' or
-            env.get('SUBMIT') not in ('true', 'false')):
-        raise SystemExit('Manual dispatch on main required')
-    version = build('v' + env['VERSION'])
+    version = release_version(env)
     publisher, item = env['CWS_PUBLISHER_ID'], env['CWS_EXTENSION_ID']
     if not re.fullmatch('[A-Za-z0-9_-]+', publisher) or not re.fullmatch('[a-p]{32}', item):
         raise SystemExit('Check the publisher and extension IDs')
@@ -40,36 +70,41 @@ def main():
     host = 'https://chromewebstore.googleapis.com'
     path = f'/v2/publishers/{publisher}/items/{item}'
     status_url = host + path + ':fetchStatus'
-    status = request(status_url, headers=auth)
-    if status.get('lastAsyncUploadState') == 'IN_PROGRESS':
-        raise SystemExit('Existing upload still processing')
-    for field in ('publishedItemRevisionStatus', 'submittedItemRevisionStatus'):
-        revision = status.get(field, {})
-        if revision.get('state') in ('PENDING_REVIEW', 'STAGED'):
-            raise SystemExit('Resolve the existing submission in the dashboard')
-        for channel in revision.get('distributionChannels', []):
-            if numbers(channel['crxVersion']) >= numbers(version):
-                raise SystemExit('Increase the manifest version before upload')
 
-    upload = request(host + '/upload' + path + ':upload', OUTPUT.read_bytes(),
-                     {**auth, 'Content-Type': 'application/zip'})
+
+    def checked(reply):
+        if reply.get('itemId') != item or reply.get('name') != path.removeprefix('/v2/'):
+            raise SystemExit('Unexpected store item. Check dashboard.')
+        return reply
+
+    def status():
+        return checked(request(status_url, headers=auth))
+
+    check_status(status(), version)
+    upload = checked(request(host + '/upload' + path + ':upload', OUTPUT.read_bytes(),
+                             {**auth, 'Content-Type': 'application/zip'}))
     state = upload['uploadState']
-    if 'crxVersion' in upload and upload['crxVersion'] != version:
-        raise SystemExit('Returned version mismatch. Inspect dashboard.')
+    if state == 'SUCCEEDED' or 'crxVersion' in upload:
+        if upload.get('crxVersion') != version:
+            raise SystemExit('Upload version unconfirmed. Inspect dashboard.')
     for _ in range(30):
         if state != 'IN_PROGRESS':
             break
         time.sleep(5)
-        state = request(status_url, headers=auth)['lastAsyncUploadState']
+        snapshot = status()
+        check_status(snapshot, version, polling=True)
+        state = snapshot.get('lastAsyncUploadState')
     if state != 'SUCCEEDED':
-        raise SystemExit('Upload unconfirmed. Check dashboard before retrying.')
-    print('Upload succeeded.')
-    if env['SUBMIT'] == 'true':
-        response = request(host + path + ':publish', b'{"publishType":"STAGED_PUBLISH"}',
-                           {**auth, 'Content-Type': 'application/json'})
-        if response.get('state') not in ('PENDING_REVIEW', 'STAGED'):
-            raise SystemExit('Review submission unconfirmed. Check dashboard.')
-        print('Submitted for staged review. Check dashboard for approval.')
+        raise SystemExit('Upload unconfirmed. Inspect dashboard before retrying.')
+    check_status(status(), version)
+    response = checked(request(host + path + ':publish', b'{"publishType":"DEFAULT_PUBLISH"}',
+                               {**auth, 'Content-Type': 'application/json'}))
+    if response.get('state') == 'PENDING_REVIEW':
+        print('Submitted for review. Publication follows approval. Availability is pending.')
+    elif response.get('state') == 'PUBLISHED':
+        print('Store reports publication. Verify availability on the listing.')
+    else:
+        raise SystemExit('Public release unconfirmed. Check dashboard before retrying.')
 
 
 if __name__ == '__main__':

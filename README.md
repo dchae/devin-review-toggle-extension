@@ -4,7 +4,7 @@ Independent Chrome extension. No affiliation with GitHub or Devin.
 
 ![Default, Devin and GitHub toolbar states on light and dark backgrounds](art/toolbar-preview.png)
 
-The arrows are the extension’s own icon. A GitHub PR or pull list shows the Devin symbol. A supported Devin review shows a Git branch for the trip back to GitHub. Chrome selects these icons using local `declarativeContent` URL rules. Matching does not inject page scripts or report browsing activity. Only a click navigates or toggles links.
+The split chevrons are the extension’s own icon. A GitHub PR or pull list shows the Devin symbol. A supported Devin review shows a Git branch for the trip back to GitHub. Chrome selects these icons using local `declarativeContent` URL rules. Matching does not inject page scripts or report browsing activity. Only a click navigates or toggles links.
 
 ## Install
 
@@ -34,7 +34,7 @@ Run `node --test` here with Node 22 or newer. No npm dependencies. The suite loa
 
 For a browser smoke test, use a public PR you are comfortable sharing. Start on its files tab, click the button, and click again from review to check the main PR opens without creating a tab. On a pull list, check that two presses show and then remove the links. On an issues page the button should leave the page unchanged.
 
-`routes.mjs` handles URL matching, `links.mjs` handles list markup, and `worker.mjs` wires the toolbar action. The PNGs are bundled. Rebuilding them is optional and uses `python3 tests/icons.py` with Pillow 13.0.0 and Inter Regular/Bold fonts available as Inter_400Regular.ttf and Inter_700Bold.ttf. The [Devin brand kit](https://devin.ai/brand) supplies the [original symbol](https://devin.ai/assets/brand/logos/devin/Devin_Symbol.png) used only to identify the destination. Devin branding belongs to Cognition. The branch and arrows are original designs.
+`routes.mjs` handles URL matching, `links.mjs` handles list markup, and `worker.mjs` wires the toolbar action. The PNGs are bundled. Rebuilding them is optional and uses `python3 tests/icons.py` with Pillow 13.0.0 and Inter Regular/Bold fonts available as Inter_400Regular.ttf and Inter_700Bold.ttf. The [Devin brand kit](https://devin.ai/brand) supplies the [original symbol](https://devin.ai/assets/brand/logos/devin/Devin_Symbol.png) used only to identify the destination. Devin branding belongs to Cognition. The branch and split chevrons are original designs. The transparent monochrome icons use #808080. The branch uses native-size artwork from art/branch-masks.png.
 
 To check icon behavior, pin the extension and switch among a GitHub PR, a review and an unrelated tab. Check that the matching icon follows the active tab and the default returns after leaving a supported URL. Automated tests simulate rule registration and URL matching, not Chrome’s rendering.
 
@@ -44,31 +44,24 @@ From the repository root, use Node 24 and Python 3.10+ with the standard library
 
 ```sh
 node --test
+python3 -m unittest discover -s tests
 python3 scripts/package.py
 python3 -m zipfile -l dist/devin-review-toggle-store-upload.zip
 ```
 
 The script checks manifest settings and version, writes a fixed-order ZIP with fixed metadata, reads it back and prints SHA-256. It includes only manifest.json, worker.mjs, routes.mjs, links.mjs, toolbar.mjs and 13 PNGs at the root. Use this ZIP for the store. To test the packaged build locally, extract it before choosing **Load unpacked**.
 
-**Test and package** runs for pull requests, pushes to main and v-prefixed tags. Download the store ZIP from the successful run's Artifacts section. Tags must equal v followed by the exact manifest version. Tag builds produce release artifacts with GitHub's configured retention. They never contact the store. Check Actions for the actual result. Account billing or Actions budget limits can prevent a run from starting.
+**Test and package** runs on pull requests, main pushes and v-prefixed tags. The artifact is the installable ZIP. Check the actual run before release. Account billing or Actions limits can prevent runs from starting.
 
-For a release, increase the manifest version above every previous store upload, merge the reviewed change, and check CI. From an up-to-date clean main checkout, run the following commands with the intended version in place of 1.1.1.
+## Automatic Chrome Web Store releases
 
-```sh
-python3 scripts/package.py v1.1.1
-git tag -a v1.1.1 -m "Release 1.1.1"
-git push origin refs/tags/v1.1.1
-```
-
-Check the tag run and smoke-test its artifact before a store update.
-
-## Optional Chrome Web Store updates
+**Pushing a new v-prefixed release tag triggers production submission.** Main pushes and pull requests never submit. Google reviews the package and publishes it automatically upon approval under the existing listing’s distribution settings. A successful submission does not mean the update is available. Review and propagation can take time.
 
 1. Enable Google 2-Step Verification and register as a developer. Create the first item manually in the [developer dashboard](https://chrome.google.com/webstore/devconsole). Upload the initial store ZIP and complete the listing, privacy disclosures and distribution settings. Use the workflow only for later versions.
 2. Follow Google's [OAuth guide](https://developer.chrome.com/docs/webstore/using-api) to enable the Chrome Web Store API, configure the OAuth client and grant offline access with `https://www.googleapis.com/auth/chromewebstore` using an authorized publisher account. Keep the refresh token private.
-3. Create a GitHub environment named `chrome-web-store`. Restrict deployments to main and require reviewer approval where supported. Protect main and release tags. Set environment variables `CWS_PUBLISHER_ID` (Publisher > Settings) and `CWS_EXTENSION_ID` (the dashboard item's 32-letter ID). Store `CWS_CLIENT_ID`, `CWS_CLIENT_SECRET` and `CWS_REFRESH_TOKEN` as environment secrets. Never commit them.
-4. Choose **Actions → Chrome Web Store → Run workflow** on main. Enter the manifest version without v. The matching release tag must point to that exact main commit. The job reruns tests, checks the tag and checks existing store revisions before uploading. Avoid concurrent dashboard edits.
-5. Leave **Submit for review** unchecked to upload a draft only. Inspect it and submit manually from the dashboard. Alternatively, select the option on the initial run to upload and request staged review together. After approval, release manually in the dashboard. Do not rerun an upload just to submit an existing draft.
-6. If the operation times out or fails, check dashboard status before retrying. The API can report an asynchronous upload. The job polls for completion and stops on unknown results. A successful upload does not imply approval.
+3. Protect main, restrict creation of release tags to trusted maintainers and prevent updating or deleting them. Configure the `chrome-web-store` GitHub environment to allow protected `v*` tags. A main-only deployment policy will block releases. Keep any required reviewers. Set environment variables `CWS_PUBLISHER_ID` (Publisher > Settings) and `CWS_EXTENSION_ID` (32-letter item ID). Add environment secrets `CWS_CLIENT_ID`, `CWS_CLIENT_SECRET` and `CWS_REFRESH_TOKEN`. Never commit credentials.
+4. Increase the manifest version, merge the reviewed change to main, verify CI and smoke-test the package. From an up-to-date main checkout, run `python3 scripts/package.py v1.1.1` using the actual release version. Check the dashboard for pending reviews or unpublished drafts. Avoid concurrent edits.
+5. For an approved release only, create a new matching tag with `git tag -a v1.1.1 -m "Release 1.1.1"` and push with `git push origin refs/tags/v1.1.1`. Substitute the intended version. The workflow checks main ancestry, tests, manifest version and package digest before upload. It requests `DEFAULT_PUBLISH` and never skips review.
+6. Check Actions and the dashboard. If a request times out or returns an unexpected result, inspect the dashboard first. Automatic reruns are blocked. The status API does not expose every unsubmitted draft. If a draft exists, finish it in the dashboard. Only if no upload or submission occurred, manually dispatch **Chrome Web Store** on the same tag and confirm the dashboard check. Never move a tag to retry.
 
 See the official v2 [upload](https://developer.chrome.com/docs/webstore/api/reference/rest/v2/media/upload), [status](https://developer.chrome.com/docs/webstore/api/reference/rest/v2/publishers.items/fetchStatus) and [publish](https://developer.chrome.com/docs/webstore/api/reference/rest/v2/publishers.items/publish) references.

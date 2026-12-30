@@ -1,14 +1,13 @@
 name: Chrome Web Store
 on:
+  push:
+    tags: ['v*']
   workflow_dispatch:
     inputs:
-      version:
-        description: Exact manifest version without v
-        type: string
-        required: true
-      submit:
-        description: Submit for review and stage on approval
+      confirmed:
+        description: I checked the dashboard and this tag has no uploaded draft or submission
         type: boolean
+        required: true
         default: false
 permissions:
   contents: read
@@ -16,36 +15,66 @@ concurrency:
   group: chrome-web-store
   cancel-in-progress: false
 jobs:
-  upload:
-    if: github.ref == 'refs/heads/main'
+  verify:
+    if: >-
+      github.repository == 'dchae/devin-review-toggle-extension' &&
+      startsWith(github.ref, 'refs/tags/v') &&
+      ((github.event_name == 'push' && github.event.created && !github.event.deleted) ||
+       (github.event_name == 'workflow_dispatch' && inputs.confirmed))
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      digest: ${{ steps.package.outputs.digest }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify trusted release commit
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_REF_NAME" =~ ^v[0-9]+(\.[0-9]+){0,3}$ ]]
+          test "$(git rev-parse --verify "${GITHUB_REF}^{commit}")" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          git merge-base --is-ancestor "$GITHUB_SHA" refs/remotes/origin/main
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - run: node --test
+      - run: python3 -m unittest discover -s tests
+      - name: Verify manifest and package
+        id: package
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 scripts/package.py "$GITHUB_REF_NAME"
+          echo "digest=$(sha256sum dist/devin-review-toggle-store-upload.zip | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+  publish:
+    needs: verify
     runs-on: ubuntu-latest
     environment: chrome-web-store
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
         with:
+          ref: ${{ github.sha }}
           fetch-depth: 0
           persist-credentials: false
-      - uses: actions/setup-node@v7
-        with:
-          node-version: '24'
-          package-manager-cache: false
-      - run: node --test
-      - name: Check version and release tag
+      - name: Recheck tag and main history
         shell: bash
-        env:
-          VERSION: ${{ inputs.version }}
         run: |
           set -euo pipefail
-          python3 scripts/package.py "v$VERSION"
-          test "$(git rev-parse --verify "refs/tags/v${VERSION}^{commit}")" = "$GITHUB_SHA"
-      - name: Upload and check status
+          test "$(git rev-parse --verify "${GITHUB_REF}^{commit}")" = "$GITHUB_SHA"
+          git merge-base --is-ancestor "$GITHUB_SHA" refs/remotes/origin/main
+      - name: Upload and submit for publication after approval
         env:
           CWS_PUBLISHER_ID: ${{ vars.CWS_PUBLISHER_ID }}
           CWS_EXTENSION_ID: ${{ vars.CWS_EXTENSION_ID }}
           CWS_CLIENT_ID: ${{ secrets.CWS_CLIENT_ID }}
           CWS_CLIENT_SECRET: ${{ secrets.CWS_CLIENT_SECRET }}
           CWS_REFRESH_TOKEN: ${{ secrets.CWS_REFRESH_TOKEN }}
-          SUBMIT: ${{ inputs.submit }}
-          VERSION: ${{ inputs.version }}
+          EXPECTED_SHA256: ${{ needs.verify.outputs.digest }}
+          CONFIRMED: ${{ inputs.confirmed }}
         run: python3 scripts/store.py

@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "PR Toggle for Devin Review",
   "description": "Switch between a GitHub pull request and Devin Review, or toggle review links on pull request lists. Independent extension.",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "permissions": [
     "activeTab",
     "scripting",

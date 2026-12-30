@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, mkdtempSync, cpSync, rmSync } from 'node:fs';
@@ -108,4 +109,14 @@ test('failed rule removal does not add conflicting rules', async () => {
   const previous = rules;
   await install();
   assert.equal(rules, previous);
+});
+
+test('approved monochrome toolbar and store PNGs match the release artwork', () => {
+  const digest = createHash('sha256');
+  for (const prefix of ['', 'devin-', 'github-']) {
+    for (const n of prefix ? [16,24,32,48] : [16,24,32,48,128]) {
+      digest.update(read(prefix + n + '.png'));
+    }
+  }
+  assert.equal(digest.digest('hex'), '3b3494e201b537c92f654aa40b12b9277820058b0f2536aa07a25a6c0c7b1a9a');
 });
