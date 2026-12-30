@@ -6,9 +6,11 @@ PR Toggle for Devin Review is an independent browser extension that switches bet
 
 ## Information the extension handles
 
+Chrome uses the extension’s `declarativeContent` rules to match supported URL patterns locally and select a toolbar icon for each tab. These rules do not give the extension a feed of visited URLs, read page content, or send data over the network. Icon files are bundled with the extension.
+
 When you click its toolbar button, the extension reads the current tab URL to determine whether it is a supported pull request, review page, or list. On a supported GitHub pull request list, it reads visible pull request links and associated title elements to identify which links to add or remove. This can include the GitHub repository owner (which may be a username), repository name, and pull request number.
 
-The extension handles this information locally and only to provide the requested navigation and link-toggle functionality. It requests temporary `activeTab` and `scripting` permissions rather than persistent website access.
+The extension handles this information locally and only to provide the requested navigation and link-toggle functionality. The `activeTab` permission grants temporary access on a click. The extension uses `scripting` only on supported lists and has no persistent site access.
 
 ## Storage and sharing
 

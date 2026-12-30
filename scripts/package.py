@@ -1,4 +1,4 @@
-"""Build the seven-file extension, independent of file mtimes and permissions."""
+"""Build the extension, independent of file mtimes and permissions."""
 import hashlib
 import json
 import re
@@ -8,7 +8,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 OUTPUT = ROOT / 'dist/devin-review-toggle-store-upload.zip'
-FILES = ('manifest.json', '16.png', '32.png', '128.png', 'routes.mjs', 'links.mjs', 'worker.mjs')
+FILES = ('manifest.json', 'routes.mjs', 'links.mjs', 'worker.mjs', 'toolbar.mjs', '128.png') + tuple(
+    f'{prefix}{size}.png' for prefix in ('', 'devin-', 'github-') for size in (16, 24, 32, 48))
 
 
 def numbers(version):
@@ -33,12 +34,12 @@ def build(tag=None):
     if tag is not None and tag != 'v' + version:
         raise ValueError('Tag must match v plus manifest version')
     if (m['manifest_version'] != 3 or not m['name'].strip() or
-            m['permissions'] != ['activeTab', 'scripting'] or
+            m['permissions'] != ['activeTab', 'scripting', 'declarativeContent'] or
             m['background'] != {'service_worker': 'worker.mjs', 'type': 'module'} or
             set(m) - {'manifest_version', 'name', 'description', 'version', 'permissions',
                       'background', 'action', 'icons'} or
-            m['icons'] != {str(n): f'{n}.png' for n in (16, 32, 128)} or
-            m['action']['default_icon'] != {str(n): f'{n}.png' for n in (16, 32)} or
+            m['icons'] != {str(n): f'{n}.png' for n in (16, 24, 32, 48, 128)} or
+            m['action']['default_icon'] != {str(n): f'{n}.png' for n in (16, 24, 32, 48)} or
             set(m['action']) - {'default_icon', 'default_title'}):
         raise ValueError('Unexpected extension configuration')
     OUTPUT.parent.mkdir(exist_ok=True)

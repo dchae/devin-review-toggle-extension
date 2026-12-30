@@ -1,5 +1,8 @@
+import { installIcons } from './toolbar.mjs';
 import { route } from './routes.mjs';
 import { toggleLinks } from './links.mjs';
+
+chrome.runtime.onInstalled.addListener(installIcons);
 
 chrome.action.onClicked.addListener(async tab => {
   if (!Number.isInteger(tab.id) || tab.id < 0 || tab.pendingUrl) return;

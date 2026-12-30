@@ -13,6 +13,7 @@ const path = '/Org-1/repo.foo_bar/pull/42';
 let click;
 let calls, page, injectionError;
 globalThis.chrome = {
+  runtime: { onInstalled: { addListener() {} } },
   action: { onClicked: { addListener(fn) { click = fn; } } },
   tabs: { update(id, options) { calls.push([id, options]); } },
   scripting: { executeScript({ target, world, func, args }) {
@@ -34,7 +35,7 @@ async function press(url, overrides = {}) {
 test('manifest registers a toolbar listener with only temporary access', () => {
   assert.equal(manifest.manifest_version, 3);
   assert.equal(typeof click, 'function');
-  assert.deepEqual(manifest.permissions, ['activeTab', 'scripting']);
+  assert.deepEqual(manifest.permissions, ['activeTab', 'scripting', 'declarativeContent']);
   for (const key of ['host_permissions', 'content_scripts', 'optional_host_permissions']) {
     assert.equal(manifest[key], undefined);
   }

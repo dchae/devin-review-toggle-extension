@@ -2,6 +2,10 @@
 
 Independent Chrome extension. No affiliation with GitHub or Devin.
 
+![Default, Devin and GitHub toolbar states on light and dark backgrounds](art/toolbar-preview.png)
+
+The arrows are the extension’s own icon. A GitHub PR or pull list shows the Devin symbol. A supported Devin review shows a Git branch for the trip back to GitHub. Chrome selects these icons using local `declarativeContent` URL rules. Matching does not inject page scripts or report browsing activity. Only a click navigates or toggles links.
+
 ## Install
 
 1. Extract the ZIP into a permanent folder. No build or package installation is needed.
@@ -30,7 +34,9 @@ Run `node --test` here with Node 22 or newer. No npm dependencies. The suite loa
 
 For a browser smoke test, use a public PR you are comfortable sharing. Start on its files tab, click the button, and click again from review to check the main PR opens without creating a tab. On a pull list, check that two presses show and then remove the links. On an issues page the button should leave the page unchanged.
 
-`routes.mjs` handles URL matching, `links.mjs` handles list markup, and `worker.mjs` wires the toolbar action. The PNGs are bundled. Rebuilding them is optional and uses `python3 tests/icons.py` with Pillow.
+`routes.mjs` handles URL matching, `links.mjs` handles list markup, and `worker.mjs` wires the toolbar action. The PNGs are bundled. Rebuilding them is optional and uses `python3 tests/icons.py` with Pillow 13.0.0 and Inter Regular/Bold fonts available as Inter_400Regular.ttf and Inter_700Bold.ttf. The [Devin brand kit](https://devin.ai/brand) supplies the [original symbol](https://devin.ai/assets/brand/logos/devin/Devin_Symbol.png) used only to identify the destination. Devin branding belongs to Cognition. The branch and arrows are original designs.
+
+To check icon behavior, pin the extension and switch among a GitHub PR, a review and an unrelated tab. Check that the matching icon follows the active tab and the default returns after leaving a supported URL. Automated tests simulate rule registration and URL matching, not Chrome’s rendering.
 
 ## Build and CI
 
@@ -42,16 +48,16 @@ python3 scripts/package.py
 python3 -m zipfile -l dist/devin-review-toggle-store-upload.zip
 ```
 
-The script checks manifest settings and version, writes a fixed-order ZIP with fixed metadata, reads it back and prints SHA-256. It includes only manifest.json, worker.mjs, routes.mjs, links.mjs and three PNG icons at the root. Use this ZIP for the store. To test the packaged build locally, extract it before choosing **Load unpacked**.
+The script checks manifest settings and version, writes a fixed-order ZIP with fixed metadata, reads it back and prints SHA-256. It includes only manifest.json, worker.mjs, routes.mjs, links.mjs, toolbar.mjs and 13 PNGs at the root. Use this ZIP for the store. To test the packaged build locally, extract it before choosing **Load unpacked**.
 
 **Test and package** runs for pull requests, pushes to main and v-prefixed tags. Download the store ZIP from the successful run's Artifacts section. Tags must equal v followed by the exact manifest version. Tag builds produce release artifacts with GitHub's configured retention. They never contact the store. Check Actions for the actual result. Account billing or Actions budget limits can prevent a run from starting.
 
-For a release, increase the manifest version above every previous store upload, merge the reviewed change, and check CI. From an up-to-date clean main checkout, run the following commands with the intended version in place of 1.0.1.
+For a release, increase the manifest version above every previous store upload, merge the reviewed change, and check CI. From an up-to-date clean main checkout, run the following commands with the intended version in place of 1.1.1.
 
 ```sh
-python3 scripts/package.py v1.0.1
-git tag -a v1.0.1 -m "Release 1.0.1"
-git push origin refs/tags/v1.0.1
+python3 scripts/package.py v1.1.1
+git tag -a v1.1.1 -m "Release 1.1.1"
+git push origin refs/tags/v1.1.1
 ```
 
 Check the tag run and smoke-test its artifact before a store update.
