@@ -1,6 +1,6 @@
 # PR Toggle for Devin Review
 
-Independent Chrome extension. No affiliation with GitHub or Devin.
+Independent, open-source Chrome extension. No affiliation with GitHub or Devin. The original extension code is licensed under the [MIT License](LICENSE).
 
 ![Default, Devin and GitHub toolbar states on light and dark backgrounds](art/toolbar-preview.png)
 
@@ -64,3 +64,7 @@ The script checks manifest settings and version, writes a fixed-order ZIP with f
 5. Check Actions and the dashboard. Automatic reruns are blocked. The status API does not expose every unsubmitted draft. If a draft exists, finish it in the dashboard. For initial setup or recovery, only after confirming there was no upload or submission, run **Actions → Chrome Web Store → Run workflow** on main. Enter the exact current manifest version without a v prefix and confirm the dashboard check. The same package and store safeguards still apply.
 
 See the official v2 [upload](https://developer.chrome.com/docs/webstore/api/reference/rest/v2/media/upload), [status](https://developer.chrome.com/docs/webstore/api/reference/rest/v2/publishers.items/fetchStatus) and [publish](https://developer.chrome.com/docs/webstore/api/reference/rest/v2/publishers.items/publish) references.
+
+## License
+
+The original extension source code, associated documentation, and original artwork are available under the [MIT License](LICENSE). Third-party trademarks and artwork are excluded from this license. In particular, `art/Devin_Symbol.png`, `devin-16.png`, `devin-24.png`, `devin-32.png`, `devin-48.png`, and `art/toolbar-preview.png` are excluded because they contain the Devin symbol, which belongs to Cognition. GitHub and Devin trademarks remain the property of their respective owners. This project does not grant permission to use third-party marks or branding.
