@@ -8,6 +8,10 @@ The split chevrons are the extension’s own icon. A GitHub PR or pull list show
 
 ## Install
 
+[Install from the Chrome Web Store](https://chromewebstore.google.com/detail/pr-toggle-for-devin-revie/dpocbfdcnnfpanpbdkgifbjodobfmfle).
+
+For local development or an unpacked installation:
+
 1. Extract the ZIP into a permanent folder. No build or package installation is needed.
 2. Open `chrome://extensions` and enable **Developer mode**.
 3. Choose **Load unpacked** and select the folder containing `manifest.json`.
